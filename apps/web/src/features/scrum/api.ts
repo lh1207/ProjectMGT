@@ -1,7 +1,9 @@
 import type {
   BoardDto,
   IssueDto,
+  IssuePriority,
   IssueStatus,
+  IssueType,
   SprintDto,
   VelocityDto,
 } from "@pmgt/shared";
@@ -58,7 +60,8 @@ export function useCreateIssue(projectId: string) {
       title: string;
       storyPoints?: number;
       sprintId?: string;
-      type?: string;
+      type?: IssueType;
+      priority?: IssuePriority;
     }) => {
       const res = await http.post<IssueDto>(
         `/projects/${projectId}/issues`,
@@ -81,6 +84,26 @@ export function useMoveIssue(projectId: string) {
     }) => {
       const { id, ...body } = input;
       const res = await http.patch<IssueDto>(`/issues/${id}/move`, body);
+      return res.data;
+    },
+    onSuccess: () => invalidateScrum(qc, projectId),
+  });
+}
+
+export function useAssignIssueToSprint(projectId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: {
+      id: string;
+      sprintId: string;
+      status: IssueStatus;
+    }) => {
+      await http.patch<IssueDto>(`/issues/${input.id}`, {
+        sprintId: input.sprintId,
+      });
+      const res = await http.patch<IssueDto>(`/issues/${input.id}/move`, {
+        status: input.status,
+      });
       return res.data;
     },
     onSuccess: () => invalidateScrum(qc, projectId),

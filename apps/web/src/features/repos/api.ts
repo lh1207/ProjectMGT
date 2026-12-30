@@ -54,6 +54,49 @@ export function useCreateRepo(projectId: string) {
   });
 }
 
+export function useCreateCommit(repoId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: {
+      message: string;
+      authorEmail: string;
+      authorName: string;
+      branch?: string;
+    }) => {
+      const res = await http.post<CommitDto>(
+        `/repos/${repoId}/commits`,
+        input,
+      );
+      return res.data;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["commits", repoId] });
+      void qc.invalidateQueries({ queryKey: ["board"] });
+    },
+  });
+}
+
+export function useCreatePull(repoId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: {
+      title: string;
+      sourceBranch: string;
+      targetBranch?: string;
+      body?: string;
+    }) => {
+      const res = await http.post<PullRequestDto>(
+        `/repos/${repoId}/pulls`,
+        input,
+      );
+      return res.data;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["pulls", repoId] });
+    },
+  });
+}
+
 export function useMergePull(repoId: string) {
   const qc = useQueryClient();
   return useMutation({
@@ -65,6 +108,7 @@ export function useMergePull(repoId: string) {
       void qc.invalidateQueries({ queryKey: ["pulls", repoId] });
       void qc.invalidateQueries({ queryKey: ["commits", repoId] });
       void qc.invalidateQueries({ queryKey: ["board"] });
+      void qc.invalidateQueries({ queryKey: ["milestone-progress"] });
     },
   });
 }
