@@ -62,6 +62,7 @@ export function useCreateCommit(repoId: string) {
       authorEmail: string;
       authorName: string;
       branch?: string;
+      pullRequestId?: string;
     }) => {
       const res = await http.post<CommitDto>(
         `/repos/${repoId}/commits`,
@@ -71,6 +72,7 @@ export function useCreateCommit(repoId: string) {
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["commits", repoId] });
+      void qc.invalidateQueries({ queryKey: ["pulls", repoId] });
       void qc.invalidateQueries({ queryKey: ["board"] });
     },
   });
@@ -84,6 +86,7 @@ export function useCreatePull(repoId: string) {
       sourceBranch: string;
       targetBranch?: string;
       body?: string;
+      issueIds?: string[];
     }) => {
       const res = await http.post<PullRequestDto>(
         `/repos/${repoId}/pulls`,

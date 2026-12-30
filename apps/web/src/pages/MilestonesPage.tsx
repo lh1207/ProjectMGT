@@ -1,5 +1,5 @@
 import type { MilestoneDto, MilestoneProgressDto } from "@pmgt/shared";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { PlusIcon } from "../components/Icons";
 import {
@@ -39,6 +39,13 @@ export function MilestonesPage() {
     return d.toISOString().slice(0, 10);
   });
   const [selectedSprintIds, setSelectedSprintIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    setSelectedSprintIds([]);
+    setName("");
+    setDescription("");
+    setShowForm(false);
+  }, [pid]);
 
   const progressById = new Map(
     progressResults
@@ -98,15 +105,19 @@ export function MilestonesPage() {
             onSubmit={async (e) => {
               e.preventDefault();
               if (!name.trim() || !targetDate) return;
+              const validSprintIds = new Set(
+                sprints.data?.map((s) => s.id) ?? [],
+              );
+              const scopedSprintIds = selectedSprintIds.filter((id) =>
+                validSprintIds.has(id),
+              );
               try {
                 await createMilestone.mutateAsync({
                   name: name.trim(),
                   description: description.trim() || undefined,
                   targetDate: new Date(`${targetDate}T00:00:00.000Z`).toISOString(),
                   sprintIds:
-                    selectedSprintIds.length > 0
-                      ? selectedSprintIds
-                      : undefined,
+                    scopedSprintIds.length > 0 ? scopedSprintIds : undefined,
                 });
                 setName("");
                 setDescription("");

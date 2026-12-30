@@ -1,5 +1,5 @@
-import { PullRequestStatus } from "@pmgt/shared";
-import { Fragment, useEffect, useState } from "react";
+import { IssueStatus, PullRequestStatus } from "@pmgt/shared";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import {
   CommitIcon,
@@ -13,6 +13,7 @@ import {
   ErrorNote,
   Field,
   Input,
+  Select,
   Spinner,
   StatusTag,
   cx,
@@ -27,6 +28,7 @@ import {
   usePulls,
   useRepos,
 } from "../features/repos/api";
+import { useIssues } from "../features/scrum/api";
 import { useAuthStore } from "../lib/auth-store";
 import {
   PR_STATUS_LABEL,
@@ -69,6 +71,7 @@ export function ReposPage() {
   const user = useAuthStore((s) => s.user);
 
   const repos = useRepos(pid);
+  const issues = useIssues(pid);
   const createRepo = useCreateRepo(pid);
 
   const [selected, setSelected] = useState<string | undefined>();
@@ -78,13 +81,24 @@ export function ReposPage() {
   const [showCommitForm, setShowCommitForm] = useState(false);
   const [commitMsg, setCommitMsg] = useState("");
   const [commitBranch, setCommitBranch] = useState("main");
+  const [commitPrId, setCommitPrId] = useState("");
 
   const [showPrForm, setShowPrForm] = useState(false);
   const [prTitle, setPrTitle] = useState("");
   const [prSource, setPrSource] = useState("");
+  const [selectedPrIssueIds, setSelectedPrIssueIds] = useState<string[]>([]);
+  const [dismissedBranchIssueIds, setDismissedBranchIssueIds] = useState<
+    string[]
+  >([]);
 
   useEffect(() => {
     setSelected(undefined);
+    setShowNewRepo(false);
+    setShowCommitForm(false);
+    setShowPrForm(false);
+    setCommitPrId("");
+    setSelectedPrIssueIds([]);
+    setDismissedBranchIssueIds([]);
   }, [pid]);
 
   useEffect(() => {
@@ -93,12 +107,83 @@ export function ReposPage() {
     }
   }, [repos.data, selected]);
 
+  useEffect(() => {
+    setCommitPrId("");
+    setSelectedPrIssueIds([]);
+    setDismissedBranchIssueIds([]);
+  }, [selected]);
+
   const activeRepo = repos.data?.find((r) => r.id === selected);
   const commits = useCommits(selected);
   const pulls = usePulls(selected);
   const createCommit = useCreateCommit(selected ?? "");
   const createPull = useCreatePull(selected ?? "");
   const merge = useMergePull(selected ?? "");
+
+  const openPulls = useMemo(
+    () => (pulls.data ?? []).filter((pr) => pr.status === PullRequestStatus.OPEN),
+    [pulls.data],
+  );
+
+  const projectIssues = issues.data ?? [];
+  const validProjectIssueIds = useMemo(
+    () => new Set(projectIssues.map((i) => i.id)),
+    [projectIssues],
+  );
+
+  // Discover issue IDs already referenced by commits on the typed PR source branch
+  // so recording a `Fixes KEY-1` commit and then opening a PR for that branch
+  // carries those issue links into the PR automatically.
+  const branchCommitIssueIds = useMemo(() => {
+    const branch = prSource.trim();
+    if (!branch || !commits.data?.length) return [];
+    const found = new Set<string>();
+    for (const c of commits.data) {
+      if (c.branch === branch) {
+        for (const issueId of c.linkedIssueIds) {
+          if (validProjectIssueIds.has(issueId)) {
+            found.add(issueId);
+          }
+        }
+      }
+    }
+    return Array.from(found);
+  }, [commits.data, prSource, validProjectIssueIds]);
+
+  const effectivePrIssueIds = useMemo(() => {
+    const dismissed = new Set(dismissedBranchIssueIds);
+    const merged = new Set<string>();
+    for (const id of branchCommitIssueIds) {
+      if (!dismissed.has(id)) merged.add(id);
+    }
+    for (const id of selectedPrIssueIds) {
+      if (validProjectIssueIds.has(id)) merged.add(id);
+    }
+    return Array.from(merged);
+  }, [
+    branchCommitIssueIds,
+    dismissedBranchIssueIds,
+    selectedPrIssueIds,
+    validProjectIssueIds,
+  ]);
+
+  const togglePrIssue = (issueId: string) => {
+    const isChecked = effectivePrIssueIds.includes(issueId);
+    const isFromBranch = branchCommitIssueIds.includes(issueId);
+    if (isChecked) {
+      setSelectedPrIssueIds((prev) => prev.filter((id) => id !== issueId));
+      if (isFromBranch) {
+        setDismissedBranchIssueIds((prev) =>
+          prev.includes(issueId) ? prev : [...prev, issueId],
+        );
+      }
+    } else {
+      setDismissedBranchIssueIds((prev) => prev.filter((id) => id !== issueId));
+      setSelectedPrIssueIds((prev) =>
+        prev.includes(issueId) ? prev : [...prev, issueId],
+      );
+    }
+  };
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -268,17 +353,28 @@ export function ReposPage() {
                     onSubmit={async (e) => {
                       e.preventDefault();
                       if (!commitMsg.trim()) return;
-                      await createCommit.mutateAsync({
-                        message: commitMsg.trim(),
-                        branch:
-                          commitBranch.trim() ||
-                          activeRepo?.defaultBranch ||
-                          "main",
-                        authorEmail: user?.email ?? "demo@pmgt.dev",
-                        authorName: user?.name ?? "Demo User",
-                      });
-                      setCommitMsg("");
-                      setShowCommitForm(false);
+                      const validPrId = openPulls.some(
+                        (pr) => pr.id === commitPrId,
+                      )
+                        ? commitPrId
+                        : undefined;
+                      try {
+                        await createCommit.mutateAsync({
+                          message: commitMsg.trim(),
+                          branch:
+                            commitBranch.trim() ||
+                            activeRepo?.defaultBranch ||
+                            "main",
+                          authorEmail: user?.email ?? "demo@pmgt.dev",
+                          authorName: user?.name ?? "Demo User",
+                          pullRequestId: validPrId,
+                        });
+                        setCommitMsg("");
+                        setCommitPrId("");
+                        setShowCommitForm(false);
+                      } catch {
+                        /* surfaced via createCommit.isError */
+                      }
                     }}
                   >
                     <Field
@@ -294,17 +390,48 @@ export function ReposPage() {
                         required
                       />
                     </Field>
-                    <div className="flex items-end gap-2">
-                      <div className="flex-1">
-                        <Field id="commit-branch" label="Branch">
-                          <Input
-                            id="commit-branch"
-                            className="font-mono text-xs"
-                            value={commitBranch}
-                            onChange={(e) => setCommitBranch(e.target.value)}
-                          />
-                        </Field>
-                      </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Field id="commit-branch" label="Branch">
+                        <Input
+                          id="commit-branch"
+                          className="font-mono text-xs"
+                          value={commitBranch}
+                          onChange={(e) => setCommitBranch(e.target.value)}
+                        />
+                      </Field>
+                      <Field
+                        id="commit-pr"
+                        label="Attach to pull request"
+                        hint="Optional"
+                      >
+                        <Select
+                          id="commit-pr"
+                          className="w-full"
+                          value={commitPrId}
+                          onChange={(e) => {
+                            const nextPrId = e.target.value;
+                            setCommitPrId(nextPrId);
+                            const matched = openPulls.find(
+                              (pr) => pr.id === nextPrId,
+                            );
+                            if (matched) {
+                              setCommitBranch(matched.sourceBranch);
+                            }
+                          }}
+                        >
+                          <option value="">None (direct commit)</option>
+                          {openPulls.map((pr) => (
+                            <option key={pr.id} value={pr.id}>
+                              #{pr.number} {pr.title}
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
+                    </div>
+                    {createCommit.isError && (
+                      <ErrorNote message="Could not record commit. Check your branch or pull request selection." />
+                    )}
+                    <div className="flex justify-end">
                       <Button
                         type="submit"
                         size="sm"
@@ -396,14 +523,24 @@ export function ReposPage() {
                     onSubmit={async (e) => {
                       e.preventDefault();
                       if (!prTitle.trim() || !prSource.trim()) return;
-                      await createPull.mutateAsync({
-                        title: prTitle.trim(),
-                        sourceBranch: prSource.trim(),
-                        targetBranch: activeRepo?.defaultBranch ?? "main",
-                      });
-                      setPrTitle("");
-                      setPrSource("");
-                      setShowPrForm(false);
+                      try {
+                        await createPull.mutateAsync({
+                          title: prTitle.trim(),
+                          sourceBranch: prSource.trim(),
+                          targetBranch: activeRepo?.defaultBranch ?? "main",
+                          issueIds:
+                            effectivePrIssueIds.length > 0
+                              ? effectivePrIssueIds
+                              : undefined,
+                        });
+                        setPrTitle("");
+                        setPrSource("");
+                        setSelectedPrIssueIds([]);
+                        setDismissedBranchIssueIds([]);
+                        setShowPrForm(false);
+                      } catch {
+                        /* surfaced via createPull.isError */
+                      }
                     }}
                   >
                     <Field id="pr-title" label="Pull request title">
@@ -415,23 +552,76 @@ export function ReposPage() {
                         required
                       />
                     </Field>
-                    <div className="flex items-end gap-2">
-                      <div className="flex-1">
-                        <Field
-                          id="pr-source"
-                          label="Source branch"
-                          hint={`into ${activeRepo?.defaultBranch ?? "main"}`}
-                        >
-                          <Input
-                            id="pr-source"
-                            className="font-mono text-xs"
-                            placeholder="feat/auth-refresh"
-                            value={prSource}
-                            onChange={(e) => setPrSource(e.target.value)}
-                            required
-                          />
-                        </Field>
+
+                    <Field
+                      id="pr-source"
+                      label="Source branch"
+                      hint={`into ${activeRepo?.defaultBranch ?? "main"}`}
+                    >
+                      <Input
+                        id="pr-source"
+                        className="font-mono text-xs"
+                        placeholder="feat/auth-refresh"
+                        value={prSource}
+                        onChange={(e) => {
+                          setPrSource(e.target.value);
+                          setDismissedBranchIssueIds([]);
+                        }}
+                        required
+                      />
+                    </Field>
+
+                    {projectIssues.length > 0 && (
+                      <div>
+                        <div className="mb-1.5 flex items-baseline justify-between gap-2">
+                          <span className="text-xs font-medium text-ink">
+                            Link issues
+                          </span>
+                          <span className="text-xs text-ink-muted">
+                            {branchCommitIssueIds.length > 0
+                              ? `${pluralize(branchCommitIssueIds.length, "issue")} matched from branch commits`
+                              : "Auto-closed on merge"}
+                          </span>
+                        </div>
+                        <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto rounded-md border border-hairline bg-canvas/60 p-2">
+                          {projectIssues.map((issue) => {
+                            const checked = effectivePrIssueIds.includes(
+                              issue.id,
+                            );
+                            const isDone = issue.status === IssueStatus.DONE;
+                            return (
+                              <label
+                                key={issue.id}
+                                className={cx(
+                                  "inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded border px-2 py-1 text-xs transition-colors",
+                                  checked
+                                    ? "border-pine bg-pine-soft text-pine"
+                                    : "border-hairline-strong bg-surface text-ink-secondary hover:border-ink/40",
+                                  isDone && !checked && "opacity-65",
+                                )}
+                              >
+                                <input
+                                  type="checkbox"
+                                  className="accent-pine"
+                                  checked={checked}
+                                  onChange={() => togglePrIssue(issue.id)}
+                                />
+                                <span className="font-mono font-medium">
+                                  {issue.key}
+                                </span>
+                                <span className="truncate">{issue.title}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
                       </div>
+                    )}
+
+                    {createPull.isError && (
+                      <ErrorNote message="Could not open pull request. Check the branch and linked issues." />
+                    )}
+
+                    <div className="flex justify-end">
                       <Button
                         type="submit"
                         size="sm"
