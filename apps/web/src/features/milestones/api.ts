@@ -1,5 +1,10 @@
 import type { MilestoneDto, MilestoneProgressDto } from "@pmgt/shared";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { http } from "../../lib/api";
 
 export function useMilestones(projectId: string) {
@@ -27,5 +32,27 @@ export function useMilestoneProgressList(milestoneIds: string[]) {
         return res.data;
       },
     })),
+  });
+}
+
+export function useCreateMilestone(projectId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: {
+      name: string;
+      description?: string;
+      targetDate: string;
+      sprintIds?: string[];
+    }) => {
+      const res = await http.post<MilestoneDto>(
+        `/projects/${projectId}/milestones`,
+        input,
+      );
+      return res.data;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["milestones", projectId] });
+      void qc.invalidateQueries({ queryKey: ["milestone-progress"] });
+    },
   });
 }

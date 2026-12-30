@@ -1,5 +1,6 @@
 import { IssueStatus, type BoardColumnDto, type IssueDto } from "@pmgt/shared";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { BoardView } from "./BoardView";
 
@@ -58,5 +59,14 @@ describe("BoardView", () => {
     expect(todo).toHaveTextContent("Todo item");
     expect(todo).toHaveTextContent("P-1");
     expect(done).toHaveTextContent("Done item");
+  });
+
+  it("allows moving an issue via its accessible status selector", async () => {
+    const user = userEvent.setup();
+    const onMove = vi.fn();
+    render(<BoardView columns={columns} onMove={onMove} />);
+    const selector = screen.getByLabelText("Move P-1");
+    await user.selectOptions(selector, IssueStatus.IN_PROGRESS);
+    expect(onMove).toHaveBeenCalledWith("1", IssueStatus.IN_PROGRESS);
   });
 });

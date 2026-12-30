@@ -72,6 +72,11 @@ this via `^build`).
 - 2026-06-28 — A2 — Async LLM auto-assignment on issue create: `issue.created` event →
   `AutoAssignListener` → Anthropic API; updates `assigneeId` and re-emits `issue.updated`.
   Env: `ANTHROPIC_API_KEY`, optional `AI_ASSIGN_MODEL`.
+- 2026-12-30 — A5 — Frontend UX & visual system redesign (`apps/web`): warm paper/ink/pine
+  architectural palette, IBM Plex Sans + Mono typography, custom SVG icons and favicon,
+  project switcher in `AppShell`, ledger layouts for Projects/Backlog/Repos, accessible
+  quick-move controls on `BoardView`, date-axis schedule timeline on `MilestonesPage`, and
+  inline creation flows for commits, PRs, sprints, and milestones.
 
 ## Event Bus Registry
 | Event | Emitted by | Payload | Consumed by |
